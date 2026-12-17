@@ -1,0 +1,12 @@
+[
+  {"concept": "스택", "subject": "자료구조", "prerequisites": []},
+  {"concept": "큐", "subject": "자료구조", "prerequisites": []},
+  {"concept": "이진 트리", "subject": "자료구조", "prerequisites": []},
+  {"concept": "이진 탐색 트리", "subject": "자료구조", "prerequisites": ["이진 트리"]},
+  {"concept": "힙", "subject": "자료구조", "prerequisites": ["이진 트리"]},
+  {"concept": "힙 정렬", "subject": "자료구조", "prerequisites": ["힙"]},
+  {"concept": "퀵 정렬", "subject": "자료구조", "prerequisites": []},
+  {"concept": "해시", "subject": "자료구조", "prerequisites": []},
+  {"concept": "그래프 BFS/DFS", "subject": "자료구조", "prerequisites": ["스택", "큐"]},
+  {"concept": "결정 트리", "subject": "빅데이터 분석", "prerequisites": ["이진 트리"]}
+]
