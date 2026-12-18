@@ -1,6 +1,11 @@
-"""학습 코치 3일차 (수정판 v2): 문제 → 채점 → (틀리면) Claude 해설 → 기록 저장
-사용법: 터미널에서  python quiz.py
+"""학습 코치 에이전트 - 터미널 퀴즈
+
+문제를 내고 채점한 뒤, 틀리면 Claude가 기준 해설과 학생의 착각을 바탕으로
+다시 설명한다. 모든 풀이와 설명은 SQLite에 기록된다.
+
+실행: python quiz.py
 """
+
 import json
 import random
 from pathlib import Path
@@ -16,7 +21,7 @@ BASE = Path(__file__).parent
 QUESTIONS = json.loads((BASE / "data" / "questions.json").read_text(encoding="utf-8"))
 MARKS = ["①", "②", "③", "④"]
 MODEL = "claude-haiku-5-5"
-DEFAULT_STYLE = "정의·공식형"   # 3일차에는 항상 이 방식. 설명 방식 바꾸기는 5~6일차에.
+DEFAULT_STYLE = "정의·공식형"   # 처음 틀렸을 때 쓰는 기본 설명 방식
 
 
 def explain_with_claude(client, question, chosen, style):
@@ -69,7 +74,7 @@ def ask(question):
 
 
 def main():
-    print("=== 학습 코치 (수정판 v2) ===")
+    print("=== 학습 코치 에이전트 ===")
     client = anthropic.Anthropic()
     conn = get_conn()
 
