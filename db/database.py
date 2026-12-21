@@ -49,3 +49,42 @@ def concept_summary(conn, learner_id):
         "SELECT concept, COUNT(*), SUM(is_correct) FROM attempts "
         "WHERE learner_id = ? GROUP BY concept ORDER BY concept",
         (learner_id,)).fetchall()
+
+
+# ---------- 코치 판단에 쓰는 조회 함수 ----------
+
+def recent_wrong_count(conn, learner_id, concept, n=3):
+    """이 개념의 최근 n번 중 틀린 횟수"""
+    row = conn.execute(
+        """SELECT COALESCE(SUM(1 - is_correct), 0) FROM (
+               SELECT is_correct FROM attempts
+               WHERE learner_id = ? AND concept = ?
+               ORDER BY id DESC LIMIT ?)""",
+        (learner_id, concept, n)).fetchone()
+    return row[0]
+
+
+def used_styles(conn, learner_id, concept):
+    """이 개념에서 이미 써 본 설명 방식 목록"""
+    return {r[0] for r in conn.execute(
+        "SELECT DISTINCT style FROM explanations WHERE learner_id = ? AND concept = ?",
+        (learner_id, concept))}
+
+
+def last_style(conn, learner_id, concept):
+    """이 개념에서 가장 최근에 쓴 설명 방식 (없으면 None)"""
+    row = conn.execute(
+        "SELECT style FROM explanations WHERE learner_id = ? AND concept = ? ORDER BY id DESC LIMIT 1",
+        (learner_id, concept)).fetchone()
+    return row[0] if row else None
+
+
+def mark_helped(conn, learner_id, concept, is_correct):
+    """직전 설명 뒤에 같은 개념 문제를 맞혔는지(helped)를 기록한다."""
+    conn.execute(
+        """UPDATE explanations SET helped = ?
+           WHERE id = (SELECT id FROM explanations
+                       WHERE learner_id = ? AND concept = ? AND helped IS NULL
+                       ORDER BY id DESC LIMIT 1)""",
+        (int(is_correct), learner_id, concept))
+    conn.commit()
