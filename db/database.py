@@ -88,3 +88,10 @@ def mark_helped(conn, learner_id, concept, is_correct):
                        ORDER BY id DESC LIMIT 1)""",
         (int(is_correct), learner_id, concept))
     conn.commit()
+    
+def style_stats(conn, learner_id):
+    """이 학생에게 설명 방식별로 몇 번 썼고, 그중 몇 번 효과가 있었는지 (모든 개념 합산)"""
+    return conn.execute(
+        "SELECT style, COUNT(*), SUM(helped) FROM explanations "
+        "WHERE learner_id = ? AND helped IS NOT NULL GROUP BY style",
+        (learner_id,)).fetchall()

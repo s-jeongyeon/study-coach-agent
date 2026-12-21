@@ -1,7 +1,8 @@
 """학습 코치 에이전트 - 터미널 퀴즈
 
 문제를 내고 채점한 뒤, 틀리면 Claude가 기준 해설과 학생의 착각을 바탕으로 다시 설명한다.
-같은 개념을 최근 3번 중 2번 이상 틀리면 난이도 대신 설명 방식을 바꾸고,
+같은 개념을 최근 3번 중 2번 이상 틀리면 난이도 대신 설명 방식을 바꾸는데,
+남은 방식 중 무엇을 쓸지는 Claude가 학생의 착각과 지난 기록을 보고 고른다.
 설명 방식을 모두 써도 계속 틀리면 선수 개념으로 내려간다. 모든 기록은 SQLite에 저장된다.
 
 실행: python quiz.py
@@ -23,21 +24,12 @@ QUESTIONS = json.loads((BASE / "data" / "questions.json").read_text(encoding="ut
 MARKS = ["①", "②", "③", "④"]
 MODEL = "claude-haiku-5-5"
 
-# 설명 방식마다 Claude에게 줄 구체적인 지시
-STYLE_GUIDE = {
-    "정의·공식형": "교과서처럼 정의와 규칙을 정확한 용어로 설명해.",
-    "비유형": "일상생활의 사물이나 상황에 빗대어 쉽게 설명해. 비유를 하나만 골라 끝까지 써.",
-    "단계별 예제형": "작은 예시를 하나 들고, 1단계, 2단계처럼 순서대로 직접 따라가며 설명해.",
-    "그림·표형": "텍스트로 그린 간단한 트리나 표를 넣어서 구조가 눈에 보이게 설명해.",
-    "오개념 교정형": "학생이 고른 오답이 왜 그럴듯해 보였는지부터 인정하고, 어디서 생각이 엇갈렸는지 바로잡아 줘.",
-}
-
 
 def explain_with_claude(client, question, chosen, style):
     """기준 해설과 학생의 착각을 Claude에게 주고, 정해진 방식으로 다시 설명하게 한다."""
     wrong_reason = question["wrong_reasons"].get(str(chosen), "")
     prompt = f"""학생이 아래 문제를 틀렸어. 기준 해설의 내용만 사용해서 '{style}' 방식으로 다시 설명해 줘.
-'{style}' 방식이란: {STYLE_GUIDE[style]}
+'{style}' 방식이란: {coach.STYLE_GUIDE[style]}
 
 [문제] {question["question"]}
 [보기] {" / ".join(f"{MARKS[i]} {c}" for i, c in enumerate(question["choices"]))}
@@ -125,8 +117,12 @@ def main():
             continue
 
         print(f"❌ 아쉬워요. 정답은 {MARKS[q['answer']]}번이에요.")
-        decision = coach.decide(conn, learner_id, concept)
+        decision = coach.decide(
+            conn, learner_id, concept,
+            chooser=lambda cands: coach.choose_style_with_claude(client, conn, learner_id, q, chosen, cands))
         print(f"🧭 코치 판단: {decision['reason']}")
+        if decision.get("why"):
+            print(f"🤖 Claude가 고른 이유: {decision['why']}")
 
         print(f"\n💬 선생님 설명 ({decision['style']}):")
         try:
