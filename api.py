@@ -1,0 +1,145 @@
+"""학습 코치 에이전트 - API 서버
+
+React 화면 같은 프론트엔드가 HTTP로 코치를 쓸 수 있게 해 주는 창구.
+판단은 coach.py, 기록은 db/database.py, 설명은 Claude가 맡는다.
+
+실행: uvicorn api:app --reload
+문서: http://127.0.0.1:8000/docs
+"""
+import random
+from typing import Optional
+
+import anthropic
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+
+import coach
+from db.database import (get_conn, get_or_create_learner, add_attempt, add_explanation,
+                         concept_summary, last_style, mark_helped)
+from quiz import QUESTIONS, MARKS, explain_with_claude
+
+app = FastAPI(title="학습 코치 에이전트 API")
+
+# React 개발 서버(Vite 5173, CRA 3000)에서 이 API를 부를 수 있게 허용
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://localhost:3000"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+QUESTION_BY_ID = {q["id"]: q for q in QUESTIONS}
+client = anthropic.Anthropic()
+
+
+def public_question(q):
+    """학생에게 보여 줄 문제. 정답·해설·착각 정보는 빼고 보낸다."""
+    return {"id": q["id"], "concept": q["concept"], "level": q["level"],
+            "question": q["question"], "choices": q["choices"]}
+
+
+# ---------- 요청 모양 ----------
+
+class LearnerIn(BaseModel):
+    name: str
+
+
+class AnswerIn(BaseModel):
+    learner_id: int
+    question_id: str
+    chosen: int                    # 0~3
+    target: Optional[str] = None   # 학생이 처음 고른 목표 개념 (없으면 전체)
+
+
+# ---------- 창구(엔드포인트) ----------
+
+@app.get("/concepts")
+def list_concepts():
+    """공부할 수 있는 개념 목록"""
+    return sorted({q["concept"] for q in QUESTIONS})
+
+
+@app.post("/learners")
+def create_learner(body: LearnerIn):
+    """이름으로 학습자를 찾거나 새로 등록하고 id를 돌려준다."""
+    conn = get_conn()
+    try:
+        return {"learner_id": get_or_create_learner(conn, body.name), "name": body.name}
+    finally:
+        conn.close()
+
+
+@app.get("/question")
+def get_question(concept: Optional[str] = None, exclude: str = ""):
+    """문제 하나를 낸다. exclude에 이미 낸 문제 id를 쉼표로 넘기면 그 문제는 피한다."""
+    pool = [q for q in QUESTIONS if concept is None or q["concept"] == concept]
+    if not pool:
+        raise HTTPException(404, f"'{concept}' 개념의 문제가 없어요.")
+    seen = set(filter(None, exclude.split(",")))
+    fresh = [q for q in pool if q["id"] not in seen]
+    return public_question(random.choice(fresh or pool))
+
+
+@app.post("/answer")
+def submit_answer(body: AnswerIn):
+    """답을 채점하고 기록한다. 틀리면 코치가 판단하고 Claude가 설명한다.
+    응답의 next_concept로 다음 문제를 요청하면 된다."""
+    q = QUESTION_BY_ID.get(body.question_id)
+    if q is None:
+        raise HTTPException(404, "없는 문제예요.")
+    if not 0 <= body.chosen < len(q["choices"]):
+        raise HTTPException(400, "chosen은 0~3 사이여야 해요.")
+
+    conn = get_conn()
+    try:
+        concept = q["concept"]
+        correct = body.chosen == q["answer"]
+        add_attempt(conn, body.learner_id, q, body.chosen, correct,
+                    last_style(conn, body.learner_id, concept))
+        mark_helped(conn, body.learner_id, concept, correct)
+
+        result = {"correct": correct,
+                  "answer": q["answer"],
+                  "answer_mark": MARKS[q["answer"]]}
+
+        if correct:
+            # 선수 개념을 맞혔으면 목표 개념으로 돌아간다
+            back = body.target is not None and concept != body.target
+            result["next_concept"] = body.target
+            result["message"] = (f"선수 개념 '{concept}'를 맞혔으니 다시 '{body.target}'(으)로 돌아갈게요."
+                                 if back else "정답이에요!")
+            return result
+
+        decision = coach.decide(
+            conn, body.learner_id, concept,
+            chooser=lambda cands: coach.choose_style_with_claude(
+                client, conn, body.learner_id, q, body.chosen, cands))
+        try:
+            explanation = explain_with_claude(client, q, body.chosen, decision["style"])
+            add_explanation(conn, body.learner_id, concept, decision["style"])
+        except anthropic.APIError:
+            explanation = q["explanation"]
+
+        result.update({
+            "action": decision["action"],          # same / switch / prereq
+            "style": decision["style"],
+            "reason": decision["reason"],
+            "why": decision.get("why", ""),
+            "explanation": explanation,
+            "next_concept": decision["concept"],
+        })
+        return result
+    finally:
+        conn.close()
+
+
+@app.get("/learners/{learner_id}/summary")
+def learner_summary(learner_id: int):
+    """개념별로 몇 문제 풀고 몇 개 맞혔는지"""
+    conn = get_conn()
+    try:
+        return [{"concept": c, "total": t, "correct": r or 0}
+                for c, t, r in concept_summary(conn, learner_id)]
+    finally:
+        conn.close()
