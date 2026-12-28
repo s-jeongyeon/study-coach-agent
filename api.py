@@ -16,7 +16,8 @@ from pydantic import BaseModel
 
 import coach
 from db.database import (get_conn, get_or_create_learner, add_attempt, add_explanation,
-                         concept_summary, last_style, mark_helped)
+                         concept_summary, last_style, mark_helped,
+                         recent_wrongs, style_stats)
 from quiz import QUESTIONS, MARKS, explain_with_claude
 
 app = FastAPI(title="학습 코치 에이전트 API")
@@ -141,5 +142,50 @@ def learner_summary(learner_id: int):
     try:
         return [{"concept": c, "total": t, "correct": r or 0}
                 for c, t, r in concept_summary(conn, learner_id)]
+    finally:
+        conn.close()
+        
+
+
+@app.get("/learners/{learner_id}/dashboard")
+def learner_dashboard(learner_id: int):
+    """학습 기록 화면에 필요한 것을 한 번에 돌려준다.
+    ① 전체 요약 ② 개념별 정답률 ③ 최근 오답 ④ 설명 방식별 효과"""
+    conn = get_conn()
+    try:
+        # ② 개념별 정답률
+        concepts = []
+        for c, t, r in concept_summary(conn, learner_id):
+            r = r or 0
+            concepts.append({"concept": c, "total": t, "correct": r,
+                             "accuracy": round(r / t * 100)})
+
+        # ① 전체 요약
+        total = sum(c["total"] for c in concepts)
+        correct = sum(c["correct"] for c in concepts)
+
+        # ③ 최근 오답 (문제 글과 정답은 서버의 문제은행에서 찾아 붙인다)
+        wrongs = []
+        for qid, concept, chosen, created_at in recent_wrongs(conn, learner_id):
+            q = QUESTION_BY_ID.get(qid)
+            if q is None:
+                continue
+            wrongs.append({"question_id": qid, "concept": concept,
+                           "question": q["question"],
+                           "my_answer": q["choices"][chosen],
+                           "answer": q["choices"][q["answer"]],
+                           "created_at": created_at})
+
+        # ④ 설명 방식별 효과: 그 설명을 받고 다음 문제를 맞힌 비율
+        styles = []
+        for style, used, helped in style_stats(conn, learner_id):
+            helped = helped or 0
+            styles.append({"style": style, "used": used, "helped": helped,
+                           "rate": round(helped / used * 100)})
+        styles.sort(key=lambda s: (-s["rate"], -s["used"]))
+
+        return {"total": total, "correct": correct,
+                "rate": round(correct / total * 100) if total else 0,
+                "concepts": concepts, "recent_wrong": wrongs, "styles": styles}
     finally:
         conn.close()

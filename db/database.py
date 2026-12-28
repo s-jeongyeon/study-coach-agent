@@ -95,3 +95,12 @@ def style_stats(conn, learner_id):
         "SELECT style, COUNT(*), SUM(helped) FROM explanations "
         "WHERE learner_id = ? AND helped IS NOT NULL GROUP BY style",
         (learner_id,)).fetchall()
+
+# ---------- 학습 기록 화면(대시보드)에 쓰는 조회 함수 ----------
+
+def recent_wrongs(conn, learner_id, n=5):
+    """최근에 틀린 기록 n개 (최신 순)"""
+    return conn.execute(
+        "SELECT question_id, concept, chosen, created_at FROM attempts "
+        "WHERE learner_id = ? AND is_correct = 0 ORDER BY id DESC LIMIT ?",
+        (learner_id, n)).fetchall()
