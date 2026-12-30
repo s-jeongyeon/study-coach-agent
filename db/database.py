@@ -1,6 +1,7 @@
 """학습 기록 DB를 다루는 함수 모음 (실제 사용용).
 init_db.py는 테스트용이라 매번 지우지만, 여기서는 기록을 계속 쌓는다.
 """
+import json
 import sqlite3
 from pathlib import Path
 
@@ -104,3 +105,39 @@ def recent_wrongs(conn, learner_id, n=5):
         "SELECT question_id, concept, chosen, created_at FROM attempts "
         "WHERE learner_id = ? AND is_correct = 0 ORDER BY id DESC LIMIT ?",
         (learner_id, n)).fetchall()
+    
+
+
+# ---------- 학습 목표 ----------
+
+def save_goal(conn, learner_id, text, exam_date, daily_target, focus_concepts):
+    """목표를 저장한다. 이미 있으면 새 내용으로 바꾼다."""
+    conn.execute(
+        """INSERT INTO goals (learner_id, text, exam_date, daily_target, focus_concepts)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(learner_id) DO UPDATE SET
+               text = excluded.text, exam_date = excluded.exam_date,
+               daily_target = excluded.daily_target, focus_concepts = excluded.focus_concepts,
+               updated_at = datetime('now', 'localtime')""",
+        (learner_id, text, exam_date, daily_target, json.dumps(focus_concepts, ensure_ascii=False)))
+    conn.commit()
+
+
+def get_goal(conn, learner_id):
+    """저장된 목표를 돌려준다. 없으면 None."""
+    row = conn.execute(
+        "SELECT text, exam_date, daily_target, focus_concepts FROM goals WHERE learner_id = ?",
+        (learner_id,)).fetchone()
+    if row is None:
+        return None
+    return {"text": row[0], "exam_date": row[1], "daily_target": row[2],
+            "focus_concepts": json.loads(row[3])}
+
+
+def today_count(conn, learner_id):
+    """오늘 푼 문제 수"""
+    row = conn.execute(
+        "SELECT COUNT(*) FROM attempts WHERE learner_id = ? "
+        "AND date(created_at) = date('now', 'localtime')",
+        (learner_id,)).fetchone()
+    return row[0]

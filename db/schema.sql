@@ -38,3 +38,14 @@ CREATE TABLE IF NOT EXISTS concept_state (
     mastered    INTEGER DEFAULT 0,          -- 숙달하면 1
     PRIMARY KEY (learner_id, concept)
 );
+
+
+-- goals: 학습자의 목표 (학생 한 명당 한 줄)
+CREATE TABLE IF NOT EXISTS goals (
+    learner_id      INTEGER PRIMARY KEY REFERENCES learners(id),
+    text            TEXT NOT NULL,          -- 예: 자료구조 기말 대비
+    exam_date       TEXT NOT NULL,          -- 예: 2027-01-15
+    daily_target    INTEGER DEFAULT 10,     -- 하루에 풀 문제 수
+    focus_concepts  TEXT DEFAULT '[]',      -- 집중할 개념 목록 (JSON 글자로 저장)
+    updated_at      TEXT DEFAULT (datetime('now', 'localtime'))
+);

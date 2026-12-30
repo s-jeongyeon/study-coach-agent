@@ -17,7 +17,8 @@ from pydantic import BaseModel
 import coach
 from db.database import (get_conn, get_or_create_learner, add_attempt, add_explanation,
                          concept_summary, last_style, mark_helped,
-                         recent_wrongs, style_stats)
+                         recent_wrongs, style_stats,
+                         save_goal, get_goal, today_count)
 from quiz import QUESTIONS, MARKS, explain_with_claude
 
 app = FastAPI(title="학습 코치 에이전트 API")
@@ -51,6 +52,14 @@ class AnswerIn(BaseModel):
     question_id: str
     chosen: int                    # 0~3
     target: Optional[str] = None   # 학생이 처음 고른 목표 개념 (없으면 전체)
+    
+    
+
+class GoalIn(BaseModel):
+    text: str
+    exam_date: str                 # "2027-01-15" 모양
+    daily_target: int = 10
+    focus_concepts: list[str] = []
 
 
 # ---------- 창구(엔드포인트) ----------
@@ -187,5 +196,36 @@ def learner_dashboard(learner_id: int):
         return {"total": total, "correct": correct,
                 "rate": round(correct / total * 100) if total else 0,
                 "concepts": concepts, "recent_wrong": wrongs, "styles": styles}
+    finally:
+        conn.close()
+        
+
+
+@app.get("/learners/{learner_id}/goal")
+def read_goal(learner_id: int):
+    """저장된 목표와 오늘 푼 문제 수. 목표가 없으면 goal은 null."""
+    conn = get_conn()
+    try:
+        return {"goal": get_goal(conn, learner_id),
+                "today_count": today_count(conn, learner_id)}
+    finally:
+        conn.close()
+
+
+@app.put("/learners/{learner_id}/goal")
+def write_goal(learner_id: int, body: GoalIn):
+    """목표를 저장한다 (있으면 덮어쓴다)."""
+    if body.daily_target < 1:
+        raise HTTPException(400, "하루 목표는 1문제 이상이어야 해요.")
+    known = {q["concept"] for q in QUESTIONS}
+    unknown = [c for c in body.focus_concepts if c not in known]
+    if unknown:
+        raise HTTPException(400, f"없는 개념이에요: {', '.join(unknown)}")
+    conn = get_conn()
+    try:
+        save_goal(conn, learner_id, body.text, body.exam_date,
+                  body.daily_target, body.focus_concepts)
+        return {"goal": get_goal(conn, learner_id),
+                "today_count": today_count(conn, learner_id)}
     finally:
         conn.close()
