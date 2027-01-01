@@ -141,3 +141,21 @@ def today_count(conn, learner_id):
         "AND date(created_at) = date('now', 'localtime')",
         (learner_id,)).fetchone()
     return row[0]
+
+# ---------- 12일차: 학습자 확인, 숙달 판정 ----------
+
+def learner_exists(conn, learner_id):
+    """이 번호의 학습자가 DB에 있는지"""
+    return conn.execute("SELECT 1 FROM learners WHERE id = ?", (learner_id,)).fetchone() is not None
+
+
+def correct_streak(conn, learner_id, concept):
+    """이 개념에서 가장 최근부터 몇 문제 연속으로 맞혔는지"""
+    streak = 0
+    for (is_correct,) in conn.execute(
+            "SELECT is_correct FROM attempts WHERE learner_id = ? AND concept = ? ORDER BY id DESC",
+            (learner_id, concept)):
+        if not is_correct:
+            break
+        streak += 1
+    return streak

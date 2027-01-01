@@ -18,7 +18,8 @@ import coach
 from db.database import (get_conn, get_or_create_learner, add_attempt, add_explanation,
                          concept_summary, last_style, mark_helped,
                          recent_wrongs, style_stats,
-                         save_goal, get_goal, today_count)
+                         save_goal, get_goal, today_count,
+                         learner_exists, correct_streak)
 from quiz import QUESTIONS, MARKS, explain_with_claude
 
 app = FastAPI(title="학습 코치 에이전트 API")
@@ -33,6 +34,13 @@ app.add_middleware(
 
 QUESTION_BY_ID = {q["id"]: q for q in QUESTIONS}
 client = anthropic.Anthropic()
+MASTERY = 3   # 같은 개념을 이만큼 연속으로 맞히면 '숙달'
+
+
+def check_learner(conn, learner_id):
+    """없는 학습자 번호면 404로 거절한다. (DB를 지웠거나 다른 컴퓨터에서 접속한 경우)"""
+    if not learner_exists(conn, learner_id):
+        raise HTTPException(404, "등록되지 않은 학습자예요. 이름을 다시 입력해 주세요.")
 
 
 def public_question(q):
@@ -88,7 +96,11 @@ def get_question(concept: Optional[str] = None, exclude: str = ""):
         raise HTTPException(404, f"'{concept}' 개념의 문제가 없어요.")
     seen = set(filter(None, exclude.split(",")))
     fresh = [q for q in pool if q["id"] not in seen]
-    return public_question(random.choice(fresh or pool))
+    if not fresh:
+        # 이 개념 문제를 다 냈으면 처음부터 다시. 단, 방금 낸 문제는 바로 또 내지 않는다
+        last = exclude.split(",")[-1]
+        fresh = [q for q in pool if q["id"] != last] or pool
+    return public_question(random.choice(fresh))
 
 
 @app.post("/answer")
@@ -103,6 +115,7 @@ def submit_answer(body: AnswerIn):
 
     conn = get_conn()
     try:
+        check_learner(conn, body.learner_id)
         concept = q["concept"]
         correct = body.chosen == q["answer"]
         add_attempt(conn, body.learner_id, q, body.chosen, correct,
@@ -116,9 +129,15 @@ def submit_answer(body: AnswerIn):
         if correct:
             # 선수 개념을 맞혔으면 목표 개념으로 돌아간다
             back = body.target is not None and concept != body.target
+            streak = correct_streak(conn, body.learner_id, concept)
             result["next_concept"] = body.target
-            result["message"] = (f"선수 개념 '{concept}'를 맞혔으니 다시 '{body.target}'(으)로 돌아갈게요."
-                                 if back else "정답이에요!")
+            result["mastered"] = streak >= MASTERY
+            if back:
+                result["message"] = f"선수 개념 '{concept}'를 맞혔으니 다시 '{body.target}'(으)로 돌아갈게요."
+            elif streak == MASTERY:
+                result["message"] = f"'{concept}' {MASTERY}문제 연속 정답! 숙달했어요 🎉 다른 개념도 도전해 보세요."
+            else:
+                result["message"] = "정답이에요!"
             return result
 
         decision = coach.decide(
@@ -162,12 +181,14 @@ def learner_dashboard(learner_id: int):
     ① 전체 요약 ② 개념별 정답률 ③ 최근 오답 ④ 설명 방식별 효과"""
     conn = get_conn()
     try:
-        # ② 개념별 정답률
+        check_learner(conn, learner_id)
+        # ② 개념별 정답률 (+ 최근 3문제 연속 정답이면 숙달)
         concepts = []
         for c, t, r in concept_summary(conn, learner_id):
             r = r or 0
             concepts.append({"concept": c, "total": t, "correct": r,
-                             "accuracy": round(r / t * 100)})
+                             "accuracy": round(r / t * 100),
+                             "mastered": correct_streak(conn, learner_id, c) >= MASTERY})
 
         # ① 전체 요약
         total = sum(c["total"] for c in concepts)
@@ -206,6 +227,7 @@ def read_goal(learner_id: int):
     """저장된 목표와 오늘 푼 문제 수. 목표가 없으면 goal은 null."""
     conn = get_conn()
     try:
+        check_learner(conn, learner_id)
         return {"goal": get_goal(conn, learner_id),
                 "today_count": today_count(conn, learner_id)}
     finally:
@@ -223,6 +245,7 @@ def write_goal(learner_id: int, body: GoalIn):
         raise HTTPException(400, f"없는 개념이에요: {', '.join(unknown)}")
     conn = get_conn()
     try:
+        check_learner(conn, learner_id)
         save_goal(conn, learner_id, body.text, body.exam_date,
                   body.daily_target, body.focus_concepts)
         return {"goal": get_goal(conn, learner_id),
