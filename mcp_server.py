@@ -23,8 +23,8 @@ DB_PATH = ROOT / "db" / "coach.sqlite"
 QUESTIONS_PATH = ROOT / "data" / "questions.json"
 CONCEPTS_PATH = ROOT / "data" / "concepts.json"
 
-# questions.json에서 정답을 담고 있을 수 있는 칸 이름 (실제 이름과 다르면 여기에 추가)
-ANSWER_KEYS = {"answer", "answer_index", "correct", "correct_index", "solution", "explanation"}
+# AI에게 보내도 되는 칸 이름. 여기에 없는 칸(정답, 해설, 오답 이유 등)은 보내지 않는다
+PUBLIC_KEYS = {"id", "concept", "level", "type", "question", "choices"}
 
 mcp = _Server("study-coach")
 
@@ -61,7 +61,7 @@ def _questions():
 
 
 def _hide_answer(q):
-    return {k: v for k, v in q.items() if k not in ANSWER_KEYS}
+    return {k: v for k, v in q.items() if k in PUBLIC_KEYS}
 
 
 # ---------- Claude가 쓸 수 있는 도구 ----------
